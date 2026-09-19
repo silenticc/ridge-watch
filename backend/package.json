@@ -1,0 +1,21 @@
+{
+  "name": "wildfire-backend",
+  "version": "1.0.0",
+  "description": "Thin REST API over SQLite for the wildfire sensor network prototype",
+  "main": "server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "build:fuel": "node global/scripts/buildFuelClimatology.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.11.1",
+    "cors": "^2.8.5",
+    "dotenv": "^18.0.0",
+    "express": "^4.21.0",
+    "firebase-admin": "^14.4.0",
+    "topojson-client": "^3.1.0",
+    "world-atlas": "^2.0.2"
+  }
+}

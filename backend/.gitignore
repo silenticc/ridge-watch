@@ -1,0 +1,10 @@
+node_modules/
+db/wildfire.db
+db/wildfire.db-*
+.env
+global/cache/
+
+# Firebase service-account key — a private credential, never commit it.
+# Both locations are accepted by db/firebase.js, so ignore both.
+serviceAccount.json
+db/serviceAccount.json

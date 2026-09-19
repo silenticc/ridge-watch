@@ -1,0 +1,971 @@
+@import 'leaflet/dist/leaflet.css';
+
+:root {
+  /* --- color tokens: night-satellite palette --- */
+  --bg-void: #0a0d0a;
+  --bg-panel: #12160f;
+  --bg-panel-raised: #171d13;
+  --line: #2a3226;
+  --line-bright: #3d4a34;
+
+  --ember: #ff6a3d;
+  --ember-dim: #b8492a;
+  --signal-green: #6fcf97;
+  --signal-amber: #e8b339;
+  --signal-red: #e4483a;
+
+  --text-primary: #edefe9;
+  --text-muted: #8c9488;
+  --text-faint: #5c6456;
+
+  --font-display: 'Space Grotesk', sans-serif;
+  --font-body: 'Inter', sans-serif;
+  --font-mono: 'IBM Plex Mono', monospace;
+
+  --radius: 3px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  overflow: hidden; /* the map/panels manage their own scrolling; the page itself never should */
+}
+
+body {
+  background: var(--bg-void);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font-family: inherit;
+}
+
+::selection {
+  background: var(--ember-dim);
+  color: var(--text-primary);
+}
+
+/* --- HUD corner-bracket framing: the signature device used on every
+   floating panel (sidebar, modal, legend) to read as field/sensor
+   instrumentation rather than a generic card. --- */
+.hud-frame {
+  position: relative;
+  border: 1px solid var(--line);
+  background: var(--bg-panel);
+}
+.hud-frame::before,
+.hud-frame::after,
+.hud-frame > .hud-corner-tl,
+.hud-frame > .hud-corner-br {
+  content: '';
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  pointer-events: none;
+}
+.hud-frame::before {
+  top: -1px;
+  left: -1px;
+  border-top: 2px solid var(--ember);
+  border-left: 2px solid var(--ember);
+}
+.hud-frame::after {
+  bottom: -1px;
+  right: -1px;
+  border-bottom: 2px solid var(--ember);
+  border-right: 2px solid var(--ember);
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+/* Scrollbars kept quiet and on-theme */
+::-webkit-scrollbar {
+  width: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line-bright);
+  border-radius: 4px;
+}
+
+/* --- Leaflet overrides so the base plugin chrome matches the palette --- */
+.leaflet-container {
+  background: var(--bg-void);
+  font-family: var(--font-body);
+}
+
+.leaflet-control-zoom a {
+  background: var(--bg-panel) !important;
+  color: var(--text-primary) !important;
+  border: 1px solid var(--line) !important;
+}
+.leaflet-control-zoom a:hover {
+  background: var(--bg-panel-raised) !important;
+}
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip {
+  background: var(--bg-panel) !important;
+  color: var(--text-primary) !important;
+  border: 1px solid var(--line-bright);
+}
+.leaflet-popup-content {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  margin: 10px 12px;
+}
+.leaflet-bar a {
+  color: var(--text-primary) !important;
+}
+
+/* smooth (not pixelated) upscaling for the interpolated field raster */
+.interpolated-field {
+  image-rendering: auto;
+}
+
+/* --- node marker: a ringed dot, colored by freshness status --- */
+.node-pin-wrapper {
+  background: transparent;
+  border: none;
+}
+.node-pin {
+  position: relative;
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+.node-pin-core {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--pin-color);
+  border: 2px solid var(--bg-void);
+  box-shadow: 0 0 0 1px var(--pin-color);
+}
+.node-pin-pulse {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--pin-color);
+  opacity: 0.45;
+  animation: pin-pulse 2.2s ease-out infinite;
+}
+@keyframes pin-pulse {
+  0% {
+    transform: scale(0.4);
+    opacity: 0.5;
+  }
+  100% {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .node-pin-pulse {
+    animation: none;
+    opacity: 0;
+  }
+}
+
+/* ============ app shell ============ */
+
+.app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.app__topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-panel);
+  z-index: 20;
+}
+
+.app__brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.app__brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--ember);
+  color: var(--ember);
+  font-family: var(--font-mono);
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+}
+
+.app__brand-title {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 17px;
+  letter-spacing: 0.01em;
+}
+
+.app__banner {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 6px 10px;
+  border: 1px solid var(--signal-red);
+  color: var(--signal-red);
+}
+
+.app__body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden; /* keep the map's box from ever pushing panels out of view */
+}
+
+.app__body .leaflet-container {
+  position: absolute;
+  inset: 0;
+  z-index: 1; /* explicit floor — panels below are always pinned above this */
+}
+
+/* ============ sidebar ============ */
+
+.sidebar {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  bottom: 16px;
+  width: 280px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  transition: width 0.2s ease, padding 0.2s ease;
+  backdrop-filter: blur(2px);
+}
+
+.sidebar--collapsed {
+  width: 34px;
+  padding: 16px 8px;
+}
+
+.sidebar__collapse-btn {
+  position: absolute;
+  top: 14px;
+  left: -13px;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--line);
+  background: var(--bg-panel-raised);
+  color: var(--text-muted);
+  cursor: pointer;
+  border-radius: 50%;
+  font-size: 14px;
+  line-height: 1;
+}
+
+/* ============ layer controls (selector + legend), inside the sidebar ============ */
+
+.layer-controls {
+  margin-bottom: 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.layer-controls .eyebrow {
+  display: block;
+  margin-bottom: 8px;
+}
+
+.layer-options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.layer-option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 9px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.layer-option:hover {
+  background: var(--bg-panel-raised);
+  color: var(--text-primary);
+}
+
+.layer-option--active {
+  border-color: var(--line-bright);
+  background: var(--bg-panel-raised);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.layer-option__swatch {
+  width: 22px;
+  height: 10px;
+  border-radius: 2px;
+  flex-shrink: 0;
+  border: 1px solid rgba(237, 239, 233, 0.15);
+}
+
+.layer-option__swatch--off {
+  background: repeating-linear-gradient(
+    45deg,
+    var(--line) 0,
+    var(--line) 3px,
+    transparent 3px,
+    transparent 6px
+  );
+  border-color: var(--line-bright);
+}
+
+.legend {
+  margin-top: 10px;
+  padding: 10px;
+  background: var(--bg-void);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.legend__bar {
+  height: 10px;
+  border-radius: 2px;
+  margin-bottom: 6px;
+}
+
+.legend__labels {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.legend__unit {
+  color: var(--text-faint);
+  font-size: 10px;
+}
+
+.legend__note {
+  margin: 6px 0 0;
+  font-size: 10.5px;
+  color: var(--text-faint);
+  line-height: 1.4;
+}
+
+.markers-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.markers-toggle input {
+  accent-color: var(--ember);
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+}
+
+.sidebar__header {
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.sidebar__title {
+  margin: 4px 0 0;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.sidebar__list {
+  overflow-y: auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sidebar__empty {
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.sidebar__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+  border-radius: var(--radius);
+}
+
+.sidebar__row:hover {
+  background: var(--bg-panel-raised);
+}
+
+.sidebar__row--selected {
+  border-color: var(--ember);
+  background: var(--bg-panel-raised);
+}
+
+.sidebar__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.sidebar__row-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.sidebar__row-id {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar__row-meta {
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.sidebar__row-src {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  letter-spacing: 0.06em;
+}
+
+/* ============ time scrubber ============ */
+
+.time-scrubber {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  width: min(640px, calc(100vw - 32px));
+}
+
+.time-scrubber__live {
+  padding: 6px 10px;
+  font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.time-scrubber__slider {
+  flex: 1;
+  accent-color: var(--ember);
+  cursor: pointer;
+}
+
+.time-scrubber__datetime {
+  flex-shrink: 0;
+  background: var(--bg-void);
+  border: 1px solid var(--line);
+  color: var(--text-primary);
+  padding: 5px 8px;
+  border-radius: var(--radius);
+  font-size: 11px;
+  color-scheme: dark;
+}
+
+.time-scrubber__datetime:focus {
+  outline: none;
+  border-color: var(--ember);
+}
+
+/* ============ buttons ============ */
+
+.btn {
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 10px 16px;
+  border-radius: var(--radius);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.btn--primary {
+  background: var(--ember);
+  color: #1a0e08;
+}
+.btn--primary:hover {
+  background: #ff8258;
+}
+.btn--primary:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.btn--ghost {
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  border-color: var(--line);
+}
+.btn--ghost:hover {
+  background: var(--bg-panel-raised);
+}
+.btn--active {
+  border-color: var(--ember);
+  color: var(--ember);
+}
+
+.btn--full {
+  width: 100%;
+}
+
+@media (max-width: 720px) {
+  .sidebar {
+    display: none;
+  }
+}
+
+/* ============ view switch (sensor network / global risk) ============ */
+
+.view-switch {
+  display: flex;
+  /* auto margins rather than relying on the topbar's space-between: the
+     error banner is a conditional third child, and without this the tabs
+     would jump sideways the moment the API goes unreachable. */
+  margin: 0 auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.view-switch__tab {
+  background: transparent;
+  border: 0;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 8px 14px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.view-switch__tab:hover {
+  color: var(--text-primary);
+}
+
+.view-switch__tab--active {
+  background: var(--bg-panel-raised);
+  color: var(--ember);
+  box-shadow: inset 0 -2px 0 var(--ember);
+}
+
+/* ============ global risk screen ============ */
+
+.global-view {
+  position: absolute;
+  inset: 0;
+}
+
+/* Wider than the node sidebar: it carries the banded risk legend and the
+   data provenance list, both of which read badly wrapped. */
+.sidebar--global {
+  width: 330px;
+  overflow-y: auto;
+}
+
+.global-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.global-warning {
+  border: 1px solid var(--signal-amber);
+  border-left-width: 3px;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  background: rgba(232, 179, 57, 0.07);
+}
+
+.global-warning code {
+  font-size: 11px;
+  color: var(--signal-amber);
+}
+
+/* --- provenance / refresh --- */
+
+.global-meta__list {
+  margin: 8px 0 12px;
+  font-size: 11px;
+}
+
+.global-meta__list > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 3px 0;
+}
+
+.global-meta__list dt {
+  color: var(--text-faint);
+}
+
+.global-meta__list dd {
+  margin: 0;
+  color: var(--text-muted);
+  text-align: right;
+}
+
+.global-meta__note {
+  margin: 8px 0 0;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: var(--signal-amber);
+}
+
+/* --- first-build progress --- */
+
+/* These panels float over the map and carry no controls, so they must not
+   intercept pointer events. Without this the centred progress panel sits
+   exactly where people scroll to zoom and silently eats every wheel and
+   drag, which reads as "the map is a static image". Any child that gains a
+   button must re-enable pointer-events on itself. */
+.global-progress,
+.global-pill {
+  pointer-events: none;
+}
+
+.global-progress {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(420px, calc(100% - 380px));
+  padding: 18px 20px;
+  z-index: 25;
+  background: var(--bg-panel);
+}
+
+/* Compact status for a refresh happening behind an already-usable map:
+   out of the way, top-left, never over the middle. */
+/* Offset past the Leaflet zoom control, which now sits in this corner —
+   the pill only appears during a refresh and must not cover the one
+   control that isn't the wheel. */
+.global-pill {
+  position: absolute;
+  top: 16px;
+  left: 62px;
+  z-index: 25;
+  padding: 7px 12px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ember);
+  background: var(--bg-panel);
+}
+
+.global-progress--error {
+  border-color: var(--signal-red);
+  color: var(--signal-red);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.global-progress__bar {
+  height: 3px;
+  background: var(--line);
+  margin: 12px 0 10px;
+  overflow: hidden;
+}
+
+.global-progress__fill {
+  height: 100%;
+  background: var(--ember);
+  transition: width 0.4s ease;
+}
+
+.global-progress__note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+/* --- clicked-cell inspector --- */
+
+.cell-inspector {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  width: 300px;
+  padding: 16px;
+  z-index: 22;
+  backdrop-filter: blur(2px);
+}
+
+.cell-inspector__close {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  background: none;
+  border: 0;
+  color: var(--text-faint);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.cell-inspector__close:hover {
+  color: var(--text-primary);
+}
+
+.cell-inspector__coords {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.cell-inspector__risk {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0 14px;
+}
+
+.cell-inspector__risk-value {
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.cell-inspector__risk-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.cell-inspector__risk-label .mono {
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.cell-inspector__drivers {
+  margin: 8px 0 0;
+  font-size: 11px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 14px;
+}
+
+.cell-inspector__drivers > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cell-inspector__drivers dt {
+  color: var(--text-faint);
+}
+
+.cell-inspector__drivers dd {
+  margin: 0;
+  color: var(--text-primary);
+}
+
+/* --- banded risk legend --- */
+
+.band-legend {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  font-size: 10px;
+}
+
+.band-legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+  color: var(--text-muted);
+}
+
+.band-legend__swatch {
+  width: 16px;
+  height: 10px;
+  flex: none;
+  border: 1px solid rgba(0, 0, 0, 0.35);
+}
+
+.band-legend__label {
+  flex: 1;
+  color: var(--text-primary);
+}
+
+.band-legend__range {
+  color: var(--text-faint);
+}
+
+/* --- refinement status --- */
+
+.global-meta__detail {
+  margin: 8px 0 0;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
+.global-meta__detail strong {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.global-meta__pending {
+  color: var(--ember);
+}
+
+.cell-inspector__res {
+  color: var(--text-faint);
+}
+
+.global-meta__failure {
+  color: var(--signal-amber);
+}
+
+/* --- resolution picker --- */
+
+/* A grid rather than the vertical list the layer selector uses: these are
+   seven short, comparable values (a ladder), not seven named things, and
+   stacked full-width rows would make a scale read as a menu. */
+.res-options {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  margin: 8px 0 10px;
+}
+
+.res-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 4px;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  cursor: pointer;
+  text-align: center;
+}
+
+.res-option:hover {
+  border-color: var(--line-bright);
+  color: var(--text-primary);
+}
+
+.res-option__label {
+  font-size: 12px;
+  color: inherit;
+}
+
+.res-option__note {
+  font-size: 9px;
+  color: var(--text-faint);
+  letter-spacing: 0.04em;
+}
+
+.res-option--active {
+  border-color: var(--ember);
+  background: rgba(255, 106, 61, 0.1);
+  color: var(--ember);
+}
+
+/* In Auto, the level the zoom actually landed on. Deliberately quieter
+   than the selected state: it reports where the map is, it isn't a choice
+   anyone made. */
+.res-option--following {
+  border-color: var(--line-bright);
+  color: var(--text-primary);
+}
+
+.res-option--following .res-option__note::after {
+  content: ' \2022';
+  color: var(--ember);
+}
+
+.global-meta__zoom {
+  margin-top: 8px;
+}
+
+/* --- inspector swatch --- */
+
+/* The clicked cell's colour off the map's own scale, so the number and the
+   surface can be checked against each other without trusting either. */
+.cell-inspector__swatch {
+  width: 10px;
+  align-self: stretch;
+  flex: none;
+  border: 1px solid rgba(0, 0, 0, 0.4);
+}
